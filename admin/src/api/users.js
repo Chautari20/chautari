@@ -109,3 +109,7 @@ export async function resolveReport(reportId, note = '') {
 export async function dismissReport(reportId, note = '') {
   return invoke('dismiss-report', { reportId, note });
 }
+
+export async function listAuditLogs({ page = 1, pageSize = 20, search = '' } = {}) {
+  return invoke('list-audit-logs', { page, pageSize, search });
+}

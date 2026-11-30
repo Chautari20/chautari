@@ -21,6 +21,7 @@
  *   { action: 'list-reports', page, pageSize, status, type }
  *   { action: 'resolve-report', reportId, note }
  *   { action: 'dismiss-report', reportId, note }
+ *   { action: 'list-audit-logs', page, pageSize, search }
  */
 import { fail, failLogged, MSG, ok, preflight } from '../_shared/http.ts';
 import { serviceClient } from '../_shared/db.ts';
@@ -85,6 +86,45 @@ async function deleteAuthUser(userId: string) {
   }
 }
 
+// ── Admin actor and audit log helpers ────────────────────────────────────────
+
+async function getAdminActor(req: Request): Promise<{ id: string | null; email: string | null }> {
+  const authHeader = req.headers.get('Authorization') || '';
+  const token = authHeader.replace(/^Bearer\s+/i, '').trim();
+  if (!token) return { id: null, email: null };
+  try {
+    const res = await fetch(`${supabaseUrl()}/auth/v1/user`, {
+      headers: { Authorization: `Bearer ${token}`, apikey: serviceKey() },
+    });
+    if (!res.ok) return { id: null, email: null };
+    const user = await res.json();
+    return { id: user?.id ?? null, email: user?.email ?? null };
+  } catch (_) {
+    return { id: null, email: null };
+  }
+}
+
+async function writeAuditLog(
+  db: ReturnType<typeof serviceClient>,
+  actor: { id: string | null; email: string | null },
+  action: string,
+  itemType: string,
+  itemId: string | null,
+  itemTitle: string | null,
+  details: Record<string, unknown> = {},
+) {
+  const { error } = await db.from('admin_audit_logs').insert({
+    actor_id: actor.id,
+    actor_email: actor.email,
+    action,
+    item_type: itemType,
+    item_id: itemId,
+    item_title: itemTitle,
+    details,
+  });
+  if (error) throw error;
+}
+
 // ── Main handler ─────────────────────────────────────────────────────────────
 
 Deno.serve(async (req) => {
@@ -95,6 +135,7 @@ Deno.serve(async (req) => {
     const db   = serviceClient();
     const body = await req.json().catch(() => ({}));
     const { action } = body;
+    const actor = await getAdminActor(req);
 
     // ── list ──────────────────────────────────────────────────────────────
     if (action === 'list') {
@@ -143,6 +184,7 @@ Deno.serve(async (req) => {
       if (!userId) return fail('userId required');
       const h = Math.max(1, Number(hours) || 24);
       await updateAuthUser(userId, { ban_duration: `${h}h` });
+      await writeAuditLog(db, actor, 'suspend_user', 'user', userId, null, { hours: h });
       const bannedUntil = new Date(Date.now() + h * 60 * 60 * 1000).toISOString();
       return ok({ banned_until: bannedUntil });
     }
@@ -152,6 +194,7 @@ Deno.serve(async (req) => {
       const { userId } = body;
       if (!userId) return fail('userId required');
       await updateAuthUser(userId, { ban_duration: '876600h' }); // ~100 years
+      await writeAuditLog(db, actor, 'ban_user', 'user', userId, null);
       return ok({});
     }
 
@@ -160,6 +203,7 @@ Deno.serve(async (req) => {
       const { userId } = body;
       if (!userId) return fail('userId required');
       await updateAuthUser(userId, { ban_duration: 'none' });
+      await writeAuditLog(db, actor, 'restore_user', 'user', userId, null);
       return ok({});
     }
 
@@ -168,6 +212,7 @@ Deno.serve(async (req) => {
       const { userId } = body;
       if (!userId) return fail('userId required');
       await deleteAuthUser(userId);
+      await writeAuditLog(db, actor, 'delete_user', 'user', userId, null);
       return ok({});
     }
 
@@ -247,6 +292,7 @@ Deno.serve(async (req) => {
         .select()
         .single();
       if (error) return failLogged('admin-users.create-post.insert', error);
+      await writeAuditLog(db, actor, 'create_post', 'post', data.id, data.title);
       return ok({ post: data });
     }
 
@@ -275,6 +321,7 @@ Deno.serve(async (req) => {
         .select()
         .single();
       if (error) return failLogged('admin-users.update-post.update', error);
+      await writeAuditLog(db, actor, 'update_post', 'post', postId, data.title, { changed_fields: Object.keys(patch).filter((key) => key !== 'updated_at') });
       return ok({ post: data });
     }
 
@@ -284,6 +331,7 @@ Deno.serve(async (req) => {
       if (!postId) return fail('postId required');
       const { error } = await db.from('posts').delete().eq('id', postId);
       if (error) return failLogged('admin-users.delete-post.delete', error);
+      await writeAuditLog(db, actor, 'delete_post', 'post', postId, null);
       return ok({});
     }
 
@@ -358,6 +406,7 @@ Deno.serve(async (req) => {
       }).eq('id', applicationId).eq('status', 'pending');
       if (error) return failLogged('admin-users.approve-expert.application', error);
 
+      await writeAuditLog(db, actor, 'approve_expert_application', 'expert_application', applicationId, null, { user_id: application.user_id });
       return ok({});
     }
 
@@ -384,6 +433,7 @@ Deno.serve(async (req) => {
       if (error) return failLogged('admin-users.reject-expert.application', error);
       if (!data) return fail('Application is not pending');
 
+      await writeAuditLog(db, actor, 'reject_expert_application', 'expert_application', applicationId, null, { reason });
       return ok({});
     }
 
@@ -407,6 +457,7 @@ Deno.serve(async (req) => {
         expert_badge_updated_at: now,
       }).eq('id', application.user_id);
       if (error) return failLogged('admin-users.suspend-expert.profile', error);
+      await writeAuditLog(db, actor, 'suspend_expert_badge', 'expert_application', applicationId, null, { reason, user_id: application.user_id });
       return ok({});
     }
 
@@ -428,6 +479,7 @@ Deno.serve(async (req) => {
         expert_badge_updated_at: now,
       }).eq('id', application.user_id);
       if (error) return failLogged('admin-users.restore-expert.profile', error);
+      await writeAuditLog(db, actor, 'restore_expert_badge', 'expert_application', applicationId, null, { user_id: application.user_id });
       return ok({});
     }
 
@@ -463,6 +515,7 @@ Deno.serve(async (req) => {
         updated_at: now,
       }).eq('id', applicationId).eq('status', 'approved');
       if (applicationError) return failLogged('admin-users.revoke-expert.application', applicationError);
+      await writeAuditLog(db, actor, 'revoke_expert_badge', 'expert_application', applicationId, null, { reason, user_id: application.user_id });
       return ok({});
     }
 
@@ -472,6 +525,7 @@ Deno.serve(async (req) => {
       if (!userId) return fail('userId required');
       const h = Math.max(1, Number(hours) || 24);
       await updateAuthUser(userId, { ban_duration: `${h}h` });
+      await writeAuditLog(db, actor, 'suspend_user', 'user', userId, null, { hours: h });
       const bannedUntil = new Date(Date.now() + h * 60 * 60 * 1000).toISOString();
       return ok({ banned_until: bannedUntil });
     }
@@ -480,7 +534,8 @@ Deno.serve(async (req) => {
     if (action === 'ban') {
       const { userId } = body;
       if (!userId) return fail('userId required');
-      await updateAuthUser(userId, { ban_duration: '876600h' });
+      await updateAuthUser(userId, { ban_duration: '876600h' }); // ~100 years
+      await writeAuditLog(db, actor, 'ban_user', 'user', userId, null);
       return ok({});
     }
 
@@ -489,6 +544,7 @@ Deno.serve(async (req) => {
       const { userId } = body;
       if (!userId) return fail('userId required');
       await updateAuthUser(userId, { ban_duration: 'none' });
+      await writeAuditLog(db, actor, 'restore_user', 'user', userId, null);
       return ok({});
     }
 
@@ -497,6 +553,7 @@ Deno.serve(async (req) => {
       const { userId } = body;
       if (!userId) return fail('userId required');
       await deleteAuthUser(userId);
+      await writeAuditLog(db, actor, 'delete_user', 'user', userId, null);
       return ok({});
     }
 
@@ -570,7 +627,32 @@ Deno.serve(async (req) => {
         .maybeSingle();
       if (error) return failLogged(`admin-users.${action}.update`, error);
       if (!data) return fail('Report is not open');
+      await writeAuditLog(db, actor, action === 'resolve-report' ? 'resolve_report' : 'dismiss_report', 'report', reportId, null, { note: note || null });
       return ok({});
+    }
+
+    // ── audit log (read-only) ─────────────────────────────────────────────
+    if (action === 'list-audit-logs') {
+      const page = Math.max(1, Number(body.page) || 1);
+      const pageSize = Math.min(100, Math.max(1, Number(body.pageSize) || 20));
+      const search = String(body.search || '').trim();
+      const from = (page - 1) * pageSize;
+      const to = from + pageSize - 1;
+
+      let q = db
+        .from('admin_audit_logs')
+        .select('id, actor_id, actor_email, action, item_type, item_id, item_title, details, created_at', { count: 'exact' })
+        .order('created_at', { ascending: false })
+        .range(from, to);
+
+      if (search) {
+        const s = search.replace(/'/g, "''");
+        q = q.or(`action.ilike.%${s}%,actor_email.ilike.%${s}%,item_type.ilike.%${s}%,item_title.ilike.%${s}%`);
+      }
+
+      const { data, count, error } = await q;
+      if (error) return failLogged('admin-users.list-audit-logs.query', error);
+      return ok({ logs: data ?? [], total: count ?? 0, page, pageSize });
     }
 
     return fail('Unknown action');

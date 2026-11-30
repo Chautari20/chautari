@@ -5,6 +5,7 @@ import UsersPage from './pages/UsersPage';
 import PostsPage from './pages/PostsPage';
 import ExpertApplicationsPage from './pages/ExpertApplicationsPage';
 import ReportsPage from './pages/ReportsPage';
+import AuditLogPage from './pages/AuditLogPage';
 
 /* ─── Login page ──────────────────────────────────────────────── */
 function LoginPage() {
@@ -195,6 +196,16 @@ const NAV_ITEMS = [
       </svg>
     ),
   },
+  {
+    id: 'audit',
+    label: 'Audit Log',
+    icon: (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+        <path d="M12 3l7 3v5c0 4.5-2.9 8.7-7 10-4.1-1.3-7-5.5-7-10V6l7-3z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+        <path d="M9 12l2 2 4-4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    ),
+  },
 ];
 
 /* ─── Dashboard shell ─────────────────────────────────────────── */
@@ -269,6 +280,7 @@ function Dashboard() {
           {activePage === 'posts' && <PostsPage />}
           {activePage === 'experts' && <ExpertApplicationsPage />}
           {activePage === 'reports' && <ReportsPage />}
+          {activePage === 'audit' && <AuditLogPage />}
         </main>
       </div>
     </div>

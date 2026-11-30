@@ -1082,3 +1082,27 @@
   max-width: 340px;
 }
 
+/* Audit log */
+.audit-table-wrap { overflow-x: auto; }
+.audit-action {
+  display: inline-block;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(192,132,252,0.12);
+  border: 1px solid rgba(192,132,252,0.18);
+  color: #d8b4fe;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.audit-item { min-width: 180px; }
+.audit-item strong, .audit-item span { display: block; }
+.audit-item strong { color: #fff; font-size: 13px; }
+.audit-item span { margin-top: 3px; color: rgba(255,255,255,0.35); font-size: 11px; }
+.audit-details {
+  max-width: 280px;
+  color: rgba(255,255,255,0.45);
+  font-family: monospace;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
